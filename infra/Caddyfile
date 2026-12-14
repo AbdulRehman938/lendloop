@@ -1,0 +1,20 @@
+# The only way in from the internet. Anything not listed here, including the n8n editor and API, is a 404.
+{
+	admin off
+	auto_https off # cloudflared already terminates HTTPS
+}
+
+:8080 {
+	handle /webhook/* {
+		reverse_proxy n8n:5678
+	}
+
+	# DEV ONLY: test URLs used while a workflow is open in the editor. Remove this block in production.
+	handle /webhook-test/* {
+		reverse_proxy n8n:5678
+	}
+
+	handle {
+		respond 404
+	}
+}

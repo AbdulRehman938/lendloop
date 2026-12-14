@@ -4,6 +4,7 @@
 .env
 .env.*
 *.env
+infra/.env
 !.env.example
 *.pem
 *.key

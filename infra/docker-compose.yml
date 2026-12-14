@@ -1,0 +1,76 @@
+# LendLoop automation stack. Setup: copy .env.example to .env, fill it in, then `docker compose up -d`.
+#
+#   Convex -> cloudflared (public URL) -> caddy (webhook paths only) -> n8n -> mailpit (fake inbox)
+#   n8n    -> Convex HTTP actions (signed, outbound)
+#
+# A `:?` after a variable stops `docker compose up` when the value is missing.
+name: lendloop
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest # TODO: pin an exact version before relying on this
+    restart: unless-stopped
+    ports:
+      # Localhost only: the n8n editor can read every credential, so it must not be on the LAN.
+      - "127.0.0.1:5678:5678"
+    environment:
+      # Encrypts the credentials n8n stores (e.g. SMTP). Losing it makes them unreadable.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set it in infra/.env}
+
+      # Same calendar day as Convex, which computes "overdue" in UTC.
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+
+      # Lets workflows read $env, where the HMAC secrets live. SMTP logins stay in n8n credentials.
+      # Trade-off: anyone who can edit workflows can read these values, so keep the editor private.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Code nodes may import only `crypto`, which they need to sign and verify HMACs.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+
+      # One secret per direction, so a leaked one can't be used to forge the other side.
+      CONVEX_TO_N8N_SECRET: ${CONVEX_TO_N8N_SECRET:?set it in infra/.env}
+      N8N_TO_CONVEX_SECRET: ${N8N_TO_CONVEX_SECRET:?set it in infra/.env}
+      CONVEX_SITE_URL: ${CONVEX_SITE_URL:?set it in infra/.env}
+      ADMIN_ALERT_EMAIL: ${ADMIN_ALERT_EMAIL:?set it in infra/.env}
+
+      # Saved runs contain names and emails: keep failed runs only, and delete them after 7 days.
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "168" # hours
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+
+      # Don't send usage data to n8n.
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ../n8n/workflows:/workflows # workflow JSON, for import and export
+
+  # Catches all outgoing email, so no real person is emailed during development.
+  mailpit:
+    image: axllent/mailpit
+    restart: unless-stopped
+    ports:
+      # Localhost only: the inbox shows every email. SMTP (1025) is not published; n8n uses mailpit:1025.
+      - "127.0.0.1:8025:8025"
+
+  # Allow-list in front of n8n: only webhook paths are reachable from the internet.
+  # Not published on the host; only cloudflared talks to it.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - n8n
+
+  # Temporary public HTTPS URL that opens no ports. It points at caddy, never straight at n8n.
+  # Find the URL with `docker compose logs cloudflared`. It changes whenever this container restarts.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://caddy:8080
+    depends_on:
+      - caddy
+
+volumes:
+  n8n_data:
