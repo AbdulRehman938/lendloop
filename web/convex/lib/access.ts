@@ -73,7 +73,8 @@ const TRANSITIONS: Record<LoanStatus, readonly LoanStatus[]> = {
 
 export function assertTransition(from: LoanStatus, to: LoanStatus) {
   if (!TRANSITIONS[from].includes(to)) {
-    throw new ConvexError({ code: "INVALID_TRANSITION", message: `${from} -> ${to} not allowed` });
+    // Shown to users: usually the other party acted first (e.g. cancelled while you approved).
+    throw new ConvexError({ code: "INVALID_TRANSITION", message: `This can't be changed: the loan is already ${from}.` });
   }
 }
 

@@ -5,7 +5,7 @@ import { LIST_LIMIT } from "./lib/limits";
 import { daysBetween } from "./lib/validate";
 
 /**
- * Access: n8n only. Overdue loans with no reminder recorded for `today`.
+ * Access: n8n only. Overdue loans whose reminder for `today` has not been sent yet.
  * Returns just what the email needs; this is the one place a borrower's email leaves Convex.
  */
 export const overdueToRemind = internalQuery({
@@ -14,8 +14,9 @@ export const overdueToRemind = internalQuery({
     const loans = await ctx.db
       .query("loans")
       .withIndex("by_status_endDate", (q) => q.eq("status", "approved").lt("endDate", today))
+      // Skip only successes, so a failed reminder can be retried the same day.
       // Filter before .take() so loans already handled today don't use up the cap.
-      .filter((q) => q.neq(q.field("lastReminderDate"), today))
+      .filter((q) => q.not(q.and(q.eq(q.field("lastReminderDate"), today), q.eq(q.field("lastReminderStatus"), "sent"))))
       .take(LIST_LIMIT);
 
     const rows = await Promise.all(

@@ -70,6 +70,14 @@ test("overdueToRemind returns only the fields the email needs", async () => {
   expect(await t.query(internal.reminders.overdueToRemind, { today: "2026-06-16" })).toEqual([]);
 });
 
+test("overdueToRemind offers a failed reminder again the same day, until it is sent", async () => {
+  const { t, record } = await withOverdueLoan();
+  await record("failed");
+  expect(await t.query(internal.reminders.overdueToRemind, { today: "2026-06-18" })).toHaveLength(1);
+  await record("sent");
+  expect(await t.query(internal.reminders.overdueToRemind, { today: "2026-06-18" })).toEqual([]);
+});
+
 test("overdueToRemind skips loans already reminded today, and includes them again tomorrow", async () => {
   const { t, record } = await withOverdueLoan();
   await record("sent");

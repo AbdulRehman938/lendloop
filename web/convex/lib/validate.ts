@@ -1,16 +1,17 @@
 // Input rules that Convex's type validators can't express.
 // Messages are shown to users as-is, so keep them friendly and free of internals.
+// The forms call these same functions for inline errors, so UI and server can't disagree.
 import { ConvexError } from "convex/values";
+import { MAX_LOAN_DAYS, TEXT_LIMITS } from "./limits";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_LOAN_DAYS = 30;
 
 function invalid(message: string): never {
   throw new ConvexError({ code: "INVALID_INPUT", message });
 }
 
 /** Trims, then checks the length of what is left. Returns the trimmed text to store. */
-function checkText(label: string, value: string, min: number, max: number): string {
+function checkText(label: string, value: string, { min, max }: { min: number; max: number }): string {
   const text = value.trim();
   if (text.length < min) {
     invalid(text.length === 0 ? `${label} is required.` : `${label} must be at least ${min} characters.`);
@@ -19,12 +20,12 @@ function checkText(label: string, value: string, min: number, max: number): stri
   return text;
 }
 
-export const toolName = (value: string) => checkText("Tool name", value, 2, 60);
-export const toolDescription = (value: string) => checkText("Description", value, 0, 500);
-export const removalReason = (value: string) => checkText("Removal reason", value, 3, 200);
+export const toolName = (value: string) => checkText("Tool name", value, TEXT_LIMITS.toolName);
+export const toolDescription = (value: string) => checkText("Description", value, TEXT_LIMITS.description);
+export const removalReason = (value: string) => checkText("Removal reason", value, TEXT_LIMITS.removalReason);
 
 /** Optional field: blank is stored as "no note". */
-export const loanNote = (value: string | undefined) => checkText("Note", value ?? "", 0, 280) || undefined;
+export const loanNote = (value: string | undefined) => checkText("Note", value ?? "", TEXT_LIMITS.note) || undefined;
 
 /** Today's calendar day in UTC. One shared clock for server rules and the n8n reminders. */
 export function todayUTC(): string {
