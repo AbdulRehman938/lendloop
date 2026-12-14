@@ -1,7 +1,8 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
-import { identityMutation, userQuery } from "./lib/access";
+import { adminMutation, adminQuery, identityMutation, userQuery } from "./lib/access";
+import { LIST_LIMIT } from "./lib/limits";
 
 /** What a user may see about THEMSELVES. Contains their email, so never use it for other users. */
 function toOwnProfile(user: Doc<"users">) {
@@ -48,9 +49,42 @@ export const ensureUser = identityMutation({
   },
 });
 
+/** Access: any signed-in user, own profile only. */
 export const me = userQuery({
   args: {},
   handler: async (ctx) => toOwnProfile(ctx.viewer),
+});
+
+/** Access: admins only. Grants or revokes the trusted-lender badge and records who granted it. */
+export const setTrusted = adminMutation({
+  args: { userId: v.id("users"), trusted: v.boolean() }, // the TARGET user; the acting admin is ctx.viewer
+  handler: async (ctx, { userId, trusted }) => {
+    const user = await ctx.db.get(userId);
+    if (!user) throw new ConvexError({ code: "NOT_FOUND", message: "User not found." });
+    await ctx.db.patch(userId, {
+      trustedLender: trusted,
+      trustedAt: trusted ? Date.now() : undefined, // undefined clears the field on revoke
+      trustedBy: trusted ? ctx.viewer._id : undefined,
+    });
+  },
+});
+
+/** Access: admins only. No emails: admins don't need them to manage trust. */
+export const listForAdmin = adminQuery({
+  args: {},
+  handler: async (ctx) => {
+    const users = await ctx.db.query("users").order("desc").take(LIST_LIMIT);
+    return await Promise.all(
+      users.map(async ({ _id, displayName, role, trustedLender }) => {
+        const tools = await ctx.db
+          .query("tools")
+          .withIndex("by_owner", (q) => q.eq("ownerId", _id))
+          .take(LIST_LIMIT);
+        const listingCount = tools.filter((tool) => tool.status === "active").length;
+        return { _id, displayName, role, trustedLender, listingCount };
+      }),
+    );
+  },
 });
 
 /**
