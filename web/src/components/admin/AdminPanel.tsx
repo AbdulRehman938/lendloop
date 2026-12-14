@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AdminListings } from "@/components/admin/AdminListings";
 import { AdminLoans } from "@/components/admin/AdminLoans";
 import { AdminUsers } from "@/components/admin/AdminUsers";
+import { NotificationsCard } from "@/components/admin/NotificationsCard";
 import { EmptyState } from "@/components/EmptyState";
 import { ListSkeleton } from "@/components/ListSkeleton";
 import { buttonVariants } from "@/components/ui/button";
@@ -36,27 +37,30 @@ export function AdminPanel() {
     );
   }
   return (
-    <Tabs value={tab} onValueChange={setTab} className="gap-4">
-      <TabsList className="group-data-horizontal/tabs:h-10">
-        <TabsTrigger value="listings" className="px-3">
-          Listings
-        </TabsTrigger>
-        <TabsTrigger value="loans" className="px-3">
-          Loans
-        </TabsTrigger>
-        <TabsTrigger value="users" className="px-3">
-          Users
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="listings">
-        <AdminListings />
-      </TabsContent>
-      <TabsContent value="loans">
-        <AdminLoans />
-      </TabsContent>
-      <TabsContent value="users">
-        <AdminUsers />
-      </TabsContent>
-    </Tabs>
+    <div className="flex flex-col gap-6">
+      <NotificationsCard />
+      <Tabs value={tab} onValueChange={setTab} className="gap-4">
+        <TabsList className="group-data-horizontal/tabs:h-10">
+          <TabsTrigger value="listings" className="px-3">
+            Listings
+          </TabsTrigger>
+          <TabsTrigger value="loans" className="px-3">
+            Loans
+          </TabsTrigger>
+          <TabsTrigger value="users" className="px-3">
+            Users
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="listings">
+          <AdminListings />
+        </TabsContent>
+        <TabsContent value="loans">
+          <AdminLoans />
+        </TabsContent>
+        <TabsContent value="users">
+          <AdminUsers />
+        </TabsContent>
+      </Tabs>
+    </div>
   );
 }

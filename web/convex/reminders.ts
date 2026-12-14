@@ -2,6 +2,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { LIST_LIMIT } from "./lib/limits";
+import { firstName } from "./lib/names";
 import { daysBetween } from "./lib/validate";
 
 /**
@@ -26,7 +27,7 @@ export const overdueToRemind = internalQuery({
         if (!borrower || !tool) return null;
         return {
           loanId: loan._id,
-          firstName: borrower.displayName.split(" ")[0],
+          firstName: firstName(borrower.displayName),
           email: borrower.email,
           toolName: tool.name,
           endDate: loan.endDate,

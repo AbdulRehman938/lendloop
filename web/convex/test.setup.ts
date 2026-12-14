@@ -8,9 +8,12 @@ import schema from "./schema";
 
 const modules = import.meta.glob(["./**/*.{js,ts}", "!./**/*.d.ts", "!./**/*.{test,setup}.ts"]);
 
-/** Freezes the date so tests can use plain calendar days. Timers stay real. */
+/**
+ * Freezes the date so tests can use plain calendar days. setTimeout is faked too, so scheduled
+ * deliveries stay queued unless a test runs them.
+ */
 export function setToday(day: string) {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${day}T12:00:00Z`) });
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: new Date(`${day}T12:00:00Z`) });
 }
 
 export const drill = {

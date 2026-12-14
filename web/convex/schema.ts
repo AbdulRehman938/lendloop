@@ -91,6 +91,7 @@ export default defineSchema({
     status: loanStatus, // status at the time of the event
     state: deliveryState,
     attempts: v.number(),
+    nextAttemptAt: v.optional(v.number()), // when a retry is due, so the cron doesn't cut the backoff short
     lastError: v.optional(v.string()),
   })
     .index("by_eventId", ["eventId"])

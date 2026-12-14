@@ -9,8 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useViewer } from "@/hooks/useViewer";
+import { formatCount } from "@/lib/formatCount";
 import { api } from "../../../convex/_generated/api";
-import { LIST_LIMIT } from "../../../convex/lib/limits";
 
 const TABS = ["listings", "requests", "incoming"] as const;
 
@@ -49,8 +49,8 @@ export function ActivityTabs() {
   );
 }
 
-/** Number of rows in the tab. Lists are capped by the server, so a full one shows "200+". */
+/** Number of rows in the tab. */
 function Count({ rows }: { rows: unknown[] | undefined }) {
   if (!rows) return null;
-  return <Badge variant="outline" className="px-1.5">{rows.length >= LIST_LIMIT ? `${LIST_LIMIT}+` : rows.length}</Badge>;
+  return <Badge variant="outline" className="px-1.5">{formatCount(rows.length)}</Badge>;
 }
