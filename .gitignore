@@ -1,0 +1,38 @@
+# Covers the whole repo; web/.gitignore adds Next.js-specific rules.
+
+# Secrets: only *.example templates with placeholder values may be committed
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# n8n: commit exported workflows only, never credentials or runtime data
+n8n/**/*credential*
+.n8n/
+n8n_data/
+infra/data/
+
+# cloudflared tunnel credentials
+.cloudflared/
+infra/cloudflared/*.json
+
+# Clerk keyless-mode keys
+.clerk/
+
+# Personal Claude Code settings
+**/.claude/settings.local.json
+CLAUDE.local.md
+
+# Dependencies, logs, backups, OS/editor files
+node_modules/
+*.log
+*.sqlite
+*.bak
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
