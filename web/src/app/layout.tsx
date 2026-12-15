@@ -1,6 +1,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { ConnectionNotice } from "@/components/ConnectionNotice";
 import { ConvexClientProvider } from "@/components/ConvexClientProvider";
 import { ViewerProvider } from "@/components/ViewerProvider";
 import { Toaster } from "@/components/ui/sonner";
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <ClerkProvider>
           <ConvexClientProvider>
+            <ConnectionNotice />
             <ViewerProvider>{children}</ViewerProvider>
           </ConvexClientProvider>
         </ClerkProvider>

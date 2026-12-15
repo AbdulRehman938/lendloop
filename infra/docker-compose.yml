@@ -8,7 +8,7 @@ name: lendloop
 
 services:
   n8n:
-    image: docker.n8n.io/n8nio/n8n:latest # TODO: pin an exact version before relying on this
+    image: docker.n8n.io/n8nio/n8n:3.5.8
     restart: unless-stopped
     ports:
       # Localhost only: the n8n editor can read every credential, so it must not be on the LAN.

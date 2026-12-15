@@ -20,6 +20,7 @@ import type * as lib_validate from "../lib/validate.js";
 import type * as loans from "../loans.js";
 import type * as outbox from "../outbox.js";
 import type * as reminders from "../reminders.js";
+import type * as seed from "../seed.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -42,6 +43,7 @@ declare const fullApi: ApiFromModules<{
   loans: typeof loans;
   outbox: typeof outbox;
   reminders: typeof reminders;
+  seed: typeof seed;
   tools: typeof tools;
   users: typeof users;
 }>;
