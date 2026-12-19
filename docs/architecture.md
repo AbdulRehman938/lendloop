@@ -5,19 +5,19 @@
 ```mermaid
 flowchart LR
   browser[Browser]
-  next["Next.js<br/>web/src, proxy.ts"]
+  next["Next.js app with proxy.ts"]
   clerk[Clerk]
   subgraph convex[Convex]
-    fns["Queries and mutations<br/>(access wrappers)"]
-    db[("Tables: users, tools,<br/>loans, outbox, reminders")]
-    deliver["outbox.deliver action<br/>+ 15-min cron"]
-    http["HTTP actions<br/>/n8n/overdue<br/>/n8n/reminder-status"]
+    fns["Queries and mutations, behind access wrappers"]
+    db[("Tables: users, tools, loans, outbox, reminders")]
+    deliver["outbox.deliver action and 15-min cron"]
+    http["HTTP actions /n8n/overdue and /n8n/reminder-status"]
   end
-  subgraph docker[Docker on the developer's machine]
-    cf["cloudflared or ngrok<br/>(one, by Compose profile)"]
-    caddy["Caddy<br/>/webhook/* only"]
+  subgraph docker["Docker on the developer's machine"]
+    cf["cloudflared or ngrok, one by Compose profile"]
+    caddy["Caddy, forwards /webhook/* only"]
     n8n[n8n]
-    mailpit[Mailpit<br/>fake inbox]
+    mailpit["Mailpit fake inbox"]
   end
 
   browser -- pages --> next
@@ -25,8 +25,8 @@ flowchart LR
   browser -- "WebSocket + Clerk JWT" --> fns
   next -- "redirects signed-out visitors" --> clerk
   fns --> db
-  fns -- "same transaction:<br/>outbox row + scheduled delivery" --> deliver
-  deliver -- "signed POST (HTTPS)" --> cf --> caddy --> n8n
+  fns -- "same transaction: outbox row and scheduled delivery" --> deliver
+  deliver -- "signed POST over HTTPS" --> cf --> caddy --> n8n
   n8n -- "signed POST" --> http --> db
   n8n -- "SMTP :1025" --> mailpit
 ```
@@ -64,32 +64,34 @@ sequenceDiagram
   autonumber
   participant U as Browser
   participant M as Convex mutation
-  participant D as outbox.deliver (action)
+  participant D as outbox.deliver action
   participant N as n8n Notify
-  participant S as Mailpit (SMTP)
+  participant S as Mailpit SMTP
   participant E as n8n Error handler
 
   U->>M: e.g. loans.decide(approved)
-  Note over M: One transaction: loan patch + outbox row (IDs only)<br/>+ scheduled delivery. A rollback cancels all three.
+  Note over M: One transaction holds the loan patch, the outbox row (IDs only) and the scheduled delivery. A rollback cancels all three.
   M-->>U: ok
   M->>D: runs after commit
-  D->>D: buildPayload: looks up tool name,<br/>recipient's first name and email
-  D->>N: POST /webhook/lendloop-notify<br/>X-LendLoop-Signature: t=…,v1=…  (10 s timeout)
-  N->>N: Verify signature over raw body,<br/>timestamp within 5 min
+  D->>D: buildPayload looks up tool name, recipient's first name and email
+  D->>N: signed POST /webhook/lendloop-notify, 10 s timeout
+  N->>N: Verify signature over raw body, timestamp within 5 min
   alt invalid, stale or not JSON
     N-->>D: 401
-    D->>D: recordFailure: retry after 30 s, 2 min, 10 min, 1 h<br/>(failed after 5 attempts)
+    D->>D: recordFailure schedules a retry after 30 s, 2 min, 10 min, 1 h, then failed after 5 attempts
   else valid
     N-->>D: 200 {"ok": true}
-    D->>D: markSent
+    D->>D: markSent, only for 2xx with {"ok": true}
     N->>N: Skip seen events (by eventId)
-    N->>S: Send notification (retries on failure, 5 s apart)
+    N->>S: Send notification, up to 3 tries 5 s apart
     opt still failing after retries
       N->>E: run fails, Error handler starts
       E->>S: alert to ADMIN_ALERT_EMAIL
     end
   end
 ```
+
+**Trade-off: n8n replies before it sends the email.** The Notify workflow answers `{"ok": true}` as soon as the signature is valid, so Convex marks the event sent and never resends it. If the email then fails, n8n retries the Send Email node (3 tries, 5 s apart) and then runs the Error handler, which alerts the admin. The reply stays fast and independent of the mail server, but a lost email is only reported, not redelivered. Writing each email's delivery status back to Convex would close this gap (see [production.md](production.md)).
 
 | Event | Recipient |
 |---|---|
@@ -108,22 +110,22 @@ sequenceDiagram
   participant W as n8n Overdue reminders
   participant H as Convex HTTP actions
   participant DB as Convex tables
-  participant S as Mailpit (SMTP)
+  participant S as Mailpit SMTP
 
   T->>W: start
-  W->>H: POST /n8n/overdue {today} (signed)
-  H->>DB: approved loans with endDate < today,<br/>skipping those with a "sent" reminder today
+  W->>H: signed POST /n8n/overdue with today
+  H->>DB: approved loans with endDate before today, skipping those already reminded today
   H-->>W: items: loanId, firstName, email, toolName, endDate, daysOverdue
   loop one item per loan
-    W->>S: Send reminder (retries, 5 s apart)
+    W->>S: Send reminder, retried 5 s apart
     alt sent
       W->>W: status = "sent"
     else failed after retries
-      W->>W: status = "failed" (error output, run continues)
+      W->>W: status = "failed", run continues on the error output
     end
-    W->>H: POST /n8n/reminder-status {loanId, reminderDate, status, executionId} (signed)
-    H->>DB: recordStatus: upsert reminders row keyed loanId:reminderDate,<br/>update loan's lastReminderDate / lastReminderStatus
-    H-->>W: {created: true | false}
+    W->>H: signed POST /n8n/reminder-status with loanId, reminderDate, status, executionId
+    H->>DB: recordStatus upserts the reminders row for loan and day, and updates the loan summary
+    H-->>W: created true or false
   end
 ```
 
@@ -145,7 +147,7 @@ The write-back can be repeated safely. A second call for the same loan and day u
 |---|---|---|---|
 | Convex → n8n event | Convex (`outbox.ts`) | 5 attempts: retries after 30 s, 2 min, 10 min and 1 h, each with a 10 s timeout | Row becomes `failed`. An admin clicks **Retry failed** |
 | Delivery lost (action crashed, or webhook URL not set) | Convex cron, every 15 min | Re-schedules `pending` rows older than 5 min that have no retry due | Same as above |
-| Notification email | n8n **Send notification** node | n8n's node retry, 5 s apart | The run fails, and the Error handler emails an alert. Convex already got its 200, so it won't resend |
+| Notification email | n8n **Send notification** node | 3 tries, 5 s apart | The run fails, and the Error handler alerts the admin. Convex already got `{"ok": true}`, so it won't resend (the trade-off above) |
 | Fetching overdue loans | n8n **Fetch overdue loans** node | Node retry, 5 s apart | Run fails → alert |
 | Reminder email | n8n **Send reminder** node | Node retry, 5 s apart | Recorded as `failed`; the next run offers the loan again |
 | Reminder write-back | n8n **Write back status** node | Node retry, 5 s apart | Run fails → alert. Safe to repeat |

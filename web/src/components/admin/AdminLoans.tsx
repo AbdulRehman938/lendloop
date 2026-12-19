@@ -60,6 +60,7 @@ export function AdminLoans() {
               <TableHead>Borrower</TableHead>
               <TableHead>Dates</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Reminder</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -72,11 +73,24 @@ export function AdminLoans() {
                 <TableCell>
                   <LoanStatusBadges status={loan.status} isOverdue={loan.isOverdue} />
                 </TableCell>
+                <TableCell>
+                  <ReminderCell status={loan.lastReminderStatus} date={loan.lastReminderDate} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
     </div>
+  );
+}
+
+/** The latest overdue reminder n8n reported for the loan, e.g. "sent 2026-12-15". */
+function ReminderCell({ status, date }: { status?: "sent" | "failed"; date?: string }) {
+  if (!status || !date) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className={status === "failed" ? "text-destructive" : undefined}>
+      {status} {date}
+    </span>
   );
 }

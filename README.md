@@ -6,7 +6,7 @@ LendLoop is a neighborhood tool-lending app. Neighbors list tools they own, othe
 |---|---|
 | Anyone (signed out) | See the names and categories of listed tools on the home page |
 | Signed-in user | Browse tools with owner name, condition and description. List, edit and remove their own tools. Request a tool for up to 30 days, and cancel their own pending request. As lender: approve, decline and mark returned. See their listings, their requests and incoming requests, with overdue loans flagged |
-| Admin | Everything above, plus: see all listings, all loans and all users. Remove any listing (with a reason). Grant or revoke the "Trusted lender" badge. See notification delivery counts and retry failed notifications |
+| Admin | Everything above, plus: see all listings, all loans (with the latest overdue reminder result for each) and all users. Remove any listing (with a reason). Grant or revoke the "Trusted lender" badge. See notification delivery counts and retry failed notifications |
 
 ## Tech stack and repository layout
 
@@ -45,7 +45,7 @@ Commands are run from the folder named in each step. Where Windows PowerShell di
    npm install
    npx convex dev
    ```
-   Log in when asked and create a project. This writes `CONVEX_DEPLOYMENT` and `NEXT_PUBLIC_CONVEX_URL` to `web/.env.local`. If it stops because `CLERK_JWT_ISSUER_DOMAIN` is not set, do step 4 in a second terminal, and it carries on. Leave it running: it deploys every change.
+   Log in when asked and create a project. This writes `CONVEX_DEPLOYMENT`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` to `web/.env.local`. If it stops because `CLERK_JWT_ISSUER_DOMAIN` is not set, do step 4 in a second terminal, and it carries on. Leave it running: it deploys every change.
 
 4. **Convex environment variables** (`web/`, second terminal). Generate each secret separately, and keep the two secret values for step 6.
    ```bash
@@ -56,18 +56,18 @@ Commands are run from the folder named in each step. Where Windows PowerShell di
    ```
    `N8N_NOTIFY_WEBHOOK_URL` is set in step 7. Until then, events wait in the outbox, and the app works without email.
 
-5. **`web/.env.local`.** Copy the missing values from `web/.env.example`: the two Clerk keys and `NEXT_PUBLIC_CONVEX_SITE_URL`. The site URL is your Convex URL with `.convex.cloud` changed to `.convex.site`.
+5. **`web/.env.local`.** Add the two Clerk keys, as listed in `web/.env.example`. The three Convex values are already there from step 3.
 
 6. **Start the automation stack** (`infra/`):
    ```bash
    cp .env.example .env            # PowerShell: Copy-Item .env.example .env
    ```
    Fill in `infra/.env`:
-   - `N8N_ENCRYPTION_KEY`: a new random value.
    - The two secrets from step 4, with the same names.
-   - `CONVEX_SITE_URL`: the `.convex.site` URL.
+   - `CONVEX_SITE_URL`: the value of `NEXT_PUBLIC_CONVEX_SITE_URL` from `web/.env.local`.
    - `ADMIN_ALERT_EMAIL`: any address. Mailpit catches it.
    - `COMPOSE_PROFILES`, plus the two `NGROK_*` values for ngrok: see the next section.
+   - `N8N_ENCRYPTION_KEY` can stay empty: it isn't passed to n8n, which creates its own key (see the comment in the file).
 
    Then start the stack:
    ```bash
@@ -97,14 +97,14 @@ Then, from `web/`: `npx convex env set N8N_NOTIFY_WEBHOOK_URL <url>/webhook/lend
 Repeat after every cloudflared restart. Restarting it many times quickly can get your IP
 rate-limited (HTTP 429, or new hostnames that never resolve); if that happens, switch to ngrok.
 
-**ngrok:** set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN`, run `docker compose up -d`, and set
+**ngrok:** set `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` (e.g. your-name.ngrok-free.dev, exactly as shown under Domains), run `docker compose up -d`, and set
 `N8N_NOTIFY_WEBHOOK_URL=https://<NGROK_DOMAIN>/webhook/lendloop-notify` once.
 
 **No tunnel:** the app works fully; notification events wait in the outbox
 (Admin → Notifications shows them as pending) and are sent once a tunnel is configured.
 You can still check the n8n side with
 `node web/scripts/send-test-event.mjs http://localhost:5678/webhook/lendloop-notify`
-(set `CONVEX_TO_N8N_SECRET` first, as in manual check 7).
+(set `CONVEX_TO_N8N_SECRET` first, as in the "Signature and duplicate check" under Manual checks).
 
 **Check the security setup** (any option): an unsigned POST to `<url>/webhook/lendloop-notify`
 returns **401**, and `<url>/rest/settings` returns **404**.
@@ -142,7 +142,7 @@ Emails appear in Mailpit at http://localhost:8025.
 |---|---|---|
 | `CONVEX_DEPLOYMENT` | `web/.env.local` (written by `npx convex dev`) | Which deployment the Convex CLI uses |
 | `NEXT_PUBLIC_CONVEX_URL` | `web/.env.local` | Convex URL the browser connects to (`.convex.cloud`) |
-| `NEXT_PUBLIC_CONVEX_SITE_URL` | `web/.env.local` | The HTTP actions URL (`.convex.site`). Not read by the app: kept here as the value for `CONVEX_SITE_URL` |
+| `NEXT_PUBLIC_CONVEX_SITE_URL` | `web/.env.local` (written by `npx convex dev`) | The HTTP actions URL (`.convex.site`). Not read by the app: it is only the value to copy into `CONVEX_SITE_URL` in `infra/.env` |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | `web/.env.local` | Clerk key for the browser |
 | `CLERK_SECRET_KEY` | `web/.env.local` | **Secret.** Clerk key for the server (`proxy.ts`) |
 | `CLERK_JWT_ISSUER_DOMAIN` | Convex (`npx convex env set`) | The only token issuer Convex accepts (`convex/auth.config.ts`) |
@@ -151,8 +151,8 @@ Emails appear in Mailpit at http://localhost:8025.
 | `N8N_NOTIFY_WEBHOOK_URL` | Convex | Where Convex sends events: the tunnel URL plus `/webhook/lendloop-notify` |
 | `COMPOSE_PROFILES` | `infra/.env` | Which tunnel Compose starts: `quicktunnel`, `ngrok`, or empty for none |
 | `NGROK_AUTHTOKEN` | `infra/.env` | **Secret.** ngrok account token; only for the `ngrok` profile |
-| `NGROK_DOMAIN` | `infra/.env` | Your free ngrok static domain; only for the `ngrok` profile |
-| `N8N_ENCRYPTION_KEY` | n8n container (`infra/.env`) | **Secret.** Encrypts the credentials n8n stores |
+| `NGROK_DOMAIN` | `infra/.env` | Your free ngrok static domain, e.g. your-name.ngrok-free.dev, exactly as shown under Domains; only for the `ngrok` profile |
+| `N8N_ENCRYPTION_KEY` | `infra/.env` only, optional | **Secret.** Not passed to the container: n8n keeps its own key in the `n8n_data` volume, out of reach of `$env`. Keep a copy here only as a backup |
 | `CONVEX_SITE_URL` | n8n container (`infra/.env`) | Base URL for the Overdue reminders workflow's calls to Convex |
 | `ADMIN_ALERT_EMAIL` | n8n container (`infra/.env`) | Where the Error handler sends failure alerts |
 | SMTP host, port, login | n8n credential `Mailpit SMTP` | Mail server for all three workflows. Not an environment variable |
@@ -178,20 +178,23 @@ Emails appear in Mailpit at http://localhost:8025.
 
 ### Manual checks
 
-| # | Steps | Expected result |
-|---|---|---|
-| 1 | Open `/app` while signed out | Redirected to sign-in |
-| 2 | Open `/` while signed out | Tool names and categories only, with no owners or descriptions |
-| 3 | Sign in with a second account and request a tool listed by your first account | The lender gets "New request for your …" in Mailpit. **Admin → Notifications** shows one more sent |
-| 4 | As the lender, approve, then mark returned | The borrower gets "Request approved", then "Loan closed" |
-| 5 | Request dates that overlap an approved loan | Rejected with "This tool is already booked for some of those dates." |
-| 6 | Open `/app/admin` as a non-admin | "You don't have access". The server rejects admin functions with `FORBIDDEN`, as the automated tests show |
-| 7 | Test event script (`web/`; the secret is from `infra/.env`):<br>`CONVEX_TO_N8N_SECRET=<secret> node scripts/send-test-event.mjs http://localhost:5678/webhook/lendloop-notify`<br>PowerShell: `$env:CONVEX_TO_N8N_SECRET="<secret>"; node scripts/send-test-event.mjs http://localhost:5678/webhook/lendloop-notify` | Prints `first 200`, `duplicate 200`, `bad signature 401`. Mailpit has exactly **one** new email, because the duplicate eventId is dropped |
-| 8 | Tunnel allow-list: `curl -i https://<tunnel>/` and `curl -i https://<tunnel>/rest/settings` | `404` for both. Only `/webhook/*` and `/webhook-test/*` reach n8n |
-| 9 | **Overdue reminder:** run `npm run seed`. In n8n, open **LendLoop – Overdue reminders** and click **Execute workflow** | One reminder email to `carol@example.test` (the mower, 3 days overdue). In the Convex dashboard, that loan has `lastReminderDate` = today and `lastReminderStatus` = `sent`, and `reminders` has one row |
-| 10 | Execute the overdue workflow again the same day | No new email: the loan already has a `sent` reminder for today |
-| 11 | **To re-test the same day:** in the Convex dashboard, clear `lastReminderDate` and `lastReminderStatus` on the loan, **and** delete today's row in `reminders`, then execute again | One new email. Without deleting the `reminders` row, the email is sent but the write-back stops early (`{ created: false }`), so the loan's fields stay empty |
-| 12 | **Retry failed:** set `N8N_NOTIFY_WEBHOOK_URL` to an unreachable address and make a request. Waiting for all 5 attempts takes about 73 minutes; to skip it, set the new outbox row's `state` to `failed` in the dashboard. Then restore the real URL and click **Admin → Notifications → Retry failed** | The row becomes `sent` and the email arrives. Use a row that never reached n8n: one n8n has already received is dropped as a duplicate |
+Results come from [docs/phase4-test-log.md](docs/phase4-test-log.md) (19 Dec 2026, ngrok profile). "Not recorded" means the log has no result for that check.
+
+| Test | Steps | Expected | Result |
+|---|---|---|---|
+| Webhook rejects unsigned calls | `curl -i -X POST https://<tunnel>/webhook/lendloop-notify` | 401 from n8n via Caddy; no ngrok warning page | Pass |
+| n8n editor and API hidden | `curl -i https://<tunnel>/rest/settings` | 404 from Caddy | Pass |
+| ngrok inspector not exposed | `docker compose ps` in `infra/` | Port 4040 not published | Pass |
+| Signature and duplicate check | From `web/`: `CONVEX_TO_N8N_SECRET=<secret> node scripts/send-test-event.mjs https://<tunnel>/webhook/lendloop-notify`<br>PowerShell: `$env:CONVEX_TO_N8N_SECRET="<secret>"; node scripts/send-test-event.mjs https://<tunnel>/webhook/lendloop-notify` | Prints `first 200`, `duplicate 200`, `bad signature 401`; exactly one new email in Mailpit | Pass |
+| Real notification | Sign in with a second account and request a tool listed by the first | Lender gets "New request for your …"; **Admin → Notifications** counts it as sent | Pass (Sent 6 / Failed 0) |
+| Delivery needs `{"ok": true}` | Same as above | The outbox row becomes `sent` only after n8n's Accept reply | Pass |
+| Reconnect after a network drop (ngrok) | Turn Wi-Fi off for about 30 s, then on | Same URL answers 401 via Caddy again | Pass |
+| Retry failed | In the Convex dashboard, edit a `sent` outbox row to `state: failed`, `attempts: 5`. Click **Admin → Notifications → Retry failed** | Admin shows Failed 1 before; after, the row is `sent` again and no second email arrives, because n8n drops the repeated eventId | Pass |
+| Quick tunnel from a fresh IP | `COMPOSE_PROFILES=quicktunnel`, then the checks above | Same results | Not tested |
+| Overdue reminder | Run `npm run seed`. In n8n, open **LendLoop – Overdue reminders** and click **Execute workflow** | One reminder to `carol@example.test` (mower, 3 days overdue). The loan gets `lastReminderDate` = today and `lastReminderStatus` = `sent`; **Admin → Loans → Reminder** shows "sent <date>" | Not recorded |
+| Overdue reminder, second run | Execute it again the same day | No new email | Not recorded |
+
+**To re-test the overdue reminder on the same day,** in the Convex dashboard delete that day's `reminders` row for the loan, **and** clear `lastReminderDate` and `lastReminderStatus` on the loan. If you only clear the loan fields, the email goes out again but the write-back finds the existing `sent` row and stops (`{ created: false }`), so the loan's fields stay empty.
 
 ## Documentation
 

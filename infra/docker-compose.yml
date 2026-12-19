@@ -14,8 +14,8 @@ services:
       # Localhost only: the n8n editor can read every credential, so it must not be on the LAN.
       - "127.0.0.1:5678:5678"
     environment:
-      # Encrypts the credentials n8n stores (e.g. SMTP). Losing it makes them unreadable.
-      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set it in infra/.env}
+      # No N8N_ENCRYPTION_KEY here on purpose: n8n keeps its key in the n8n_data volume, where
+      # workflows can't read it through $env (see N8N_BLOCK_ENV_ACCESS_IN_NODE below).
 
       # Same calendar day as Convex, which computes "overdue" in UTC.
       GENERIC_TIMEZONE: UTC

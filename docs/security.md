@@ -54,7 +54,14 @@ X-LendLoop-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw bod
 - **5-minute window.** A timestamp more than 300 seconds in the past or future is rejected, which limits replay. Within the window, the idempotency rules below handle repeats.
 - **Constant-time comparison.** Convex uses `crypto.subtle.verify`; n8n uses `crypto.timingSafeEqual` after a length check.
 - **A separate secret for each direction.** `CONVEX_TO_N8N_SECRET` signs Convex → n8n; `N8N_TO_CONVEX_SECRET` signs n8n → Convex. Someone holding one secret can't forge the other direction.
-- **Fails closed when the secret is missing.** Convex's HTTP routes answer **500** "server not configured" and never verify against an empty key. In n8n, a missing secret makes the Notify check fail (401), and stops the Overdue workflow with an error. On the Convex side, `deliver` sends nothing, and the event stays pending.
+- **Fails closed when the secret is missing:**
+
+  | Where | Missing secret | Result |
+  |---|---|---|
+  | Convex HTTP routes (`/n8n/*`) | `N8N_TO_CONVEX_SECRET` | **500** "server not configured"; never verifies against an empty key |
+  | n8n Notify workflow | `CONVEX_TO_N8N_SECRET` | **401**: the signature check can't pass |
+  | n8n Overdue workflow | `N8N_TO_CONVEX_SECRET` | The signing node throws an error, which triggers the Error handler (on scheduled runs) |
+  | Convex `outbox.deliver` | `CONVEX_TO_N8N_SECRET` or the webhook URL | Sends nothing; the event stays pending and the cron tries again |
 
 | Route | Direction | On bad signature |
 |---|---|---|
@@ -67,6 +74,7 @@ A valid signature proves who sent a request, not that its content is right. Conv
 ## Idempotency
 
 - **Events:** every outbox row has a random `eventId`, sent in the body and in `X-LendLoop-Event-Id`. n8n's **Skip seen events** node drops an `eventId` it has already processed. A redelivered event gets a 200 but no second email.
+- **Deliberate trade-off:** n8n replies `{"ok": true}` before it sends the email, so Convex treats the event as delivered and never resends it. A notification email that fails is retried by n8n (3 tries) and then reported to the admin by the Error handler; it is not redelivered from Convex.
 - **Reminder write-back:** `recordStatus` keeps one `reminders` row per loan and day (`idempotencyKey = loanId:reminderDate`). A repeat updates that row and adds to `attempts`. This holds under concurrent retries because Convex mutations are serializable transactions: two calls can't both see "no row" and both insert. **`sent` is final**: a later `failed` for the same day changes nothing. A result for an older day doesn't overwrite the loan's newer summary.
 - **Seed:** `seed:run` does nothing if `seed|alice` exists.
 
@@ -76,12 +84,13 @@ A valid signature proves who sent a request, not that its content is right. Conv
 |---|---|
 | `web/.env.local` (git-ignored) | Clerk keys, Convex URLs |
 | Convex deployment variables | Clerk issuer, both HMAC secrets, webhook URL |
-| `infra/.env` (git-ignored) | n8n encryption key, both HMAC secrets, Convex site URL, alert address |
-| n8n credentials (encrypted with `N8N_ENCRYPTION_KEY`) | SMTP login |
+| `infra/.env` (git-ignored) | Both HMAC secrets, Convex site URL, alert address, tunnel settings; optionally a backup copy of the n8n encryption key, which is **not** passed to the container |
+| `n8n_data` volume | n8n's encryption key (in its config file) |
+| n8n credentials (encrypted with that key) | SMTP login |
 
 No secret is in the code or in the exported workflows. Only `*.example` files with placeholders are committed, and the root `.gitignore` blocks `.env` files, keys and n8n data.
 
-**`N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is a deliberate trade-off.** The Code nodes need the HMAC secrets, and n8n's credentials can't be read from a Code node, so the secrets come from `$env`. The cost is that anyone who can edit workflows can read every variable in the n8n container, including `N8N_ENCRYPTION_KEY`. It is limited by:
+**`N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is a deliberate trade-off.** The Code nodes need the HMAC secrets, and n8n's credentials can't be read from a Code node, so the secrets come from `$env`. The cost is that anyone who can edit workflows can read the n8n container's variables. The ones that matter are the two HMAC secrets, `CONVEX_SITE_URL` and `ADMIN_ALERT_EMAIL`, all needed by the workflows; the rest are non-secret n8n settings. The encryption key is deliberately not among them: it isn't passed to the container, and n8n reads it from its data volume. The trade-off is limited by:
 - the editor being reachable only on `127.0.0.1`, and never through the tunnel;
 - Code nodes being allowed to load only the `crypto` module (`NODE_FUNCTION_ALLOW_BUILTIN=crypto`);
 - the SMTP login staying in an encrypted credential, not in the environment.
@@ -97,7 +106,9 @@ No secret is in the code or in the exported workflows. Only `*.example` files wi
 | cloudflared (`quicktunnel` profile) | No ports. It makes an outbound connection to Cloudflare | Provides the public HTTPS URL |
 | ngrok (`ngrok` profile) | No ports. Its inspector (4040), which shows full requests, is deliberately not published | Provides the public HTTPS URL |
 
-Caddy runs with its admin API off and answers 404 to every other path. Before the tunnel existed, I checked the Caddyfile against a stand-in for n8n. `/`, `/rest/login`, `/home/workflows`, `/api/v1/workflows` and `/webhook` answered 404, and so did `..`, `%2e%2e`, `..%2f` and `//` variants of webhook paths. Only `/webhook/…` and `/webhook-test/…` were forwarded. Caddy matches paths without regard to case, so `/WEBHOOK/x` is forwarded too; it still reaches only n8n's webhook handler. Check the live tunnel with manual check 8 in the README.
+Caddy runs with its admin API off and answers 404 to every other path. Before the tunnel existed, I checked the Caddyfile against a stand-in for n8n. `/`, `/rest/login`, `/home/workflows`, `/api/v1/workflows` and `/webhook` answered 404, and so did `..`, `%2e%2e`, `..%2f` and `//` variants of webhook paths. Only `/webhook/…` and `/webhook-test/…` were forwarded. Caddy matches paths without regard to case, so `/WEBHOOK/x` is forwarded too; it still reaches only n8n's webhook handler. The live checks through ngrok (401 for an unsigned webhook call, 404 for `/rest/settings`) are recorded in [phase4-test-log.md](phase4-test-log.md).
+
+**ngrok adds an `Ngrok-Agent-Ips` response header** that shows the developer's public IP address. Caddy can't remove it, because ngrok adds it after the response leaves Caddy. This is acceptable for development; production uses a named tunnel or a real host instead.
 
 Only one tunnel runs at a time, chosen by `COMPOSE_PROFILES`, and both point at Caddy, never straight at n8n. So switching to ngrok changes the public URL but not what it exposes: Caddy still forwards only the webhook paths. With an empty profile, nothing is public, and events wait in the outbox.
 
@@ -109,13 +120,13 @@ Only one tunnel runs at a time, chosen by `COMPOSE_PROFILES`, and both point at 
 |---|---|
 | Public home page | Tool name and category |
 | Other signed-in users | Tools: name, category, condition, description, and the owner's display name and trusted flag. Loans: the other party's display name, and the loan's own fields. **Never an email** (tested) |
-| Admin screens | Display names, roles, trusted flags, listing counts, loans. No emails |
+| Admin screens | Display names, roles, trusted flags, listing counts, loans with their latest reminder status and date. No emails |
 | `outbox` table | IDs, event type, status, delivery state and a short error that the code writes itself (for example "n8n answered HTTP 500"), never a raw error or response body |
 | Event payload to n8n | `eventId`, type, time; the loan's ID, status and dates; tool name; the recipient's first name and email. No description, note, or the other person's details |
 | Overdue list to n8n | Loan ID, the borrower's first name and email, tool name, end date, days overdue |
 | n8n run history | Successful runs aren't saved. Failed runs are kept for 7 days (`EXECUTIONS_DATA_*` in compose) |
 | Error alerts | Workflow name, failed node, the first 300 characters of the error message, execution ID |
-| Exported workflows | No personal names or emails, and no pinned data. The owner project is named "LendLoop owner"; credential and project IDs remain |
+| Exported workflows | No personal names or emails (the only address is `lendloop@localhost.test`), no pinned data, and "Append n8n Attribution" off. The owner project is named "LendLoop Owner"; credential and project IDs remain |
 
 ## Validation and limits
 
@@ -144,7 +155,6 @@ Only one tunnel runs at a time, chosen by `COMPOSE_PROFILES`, and both point at 
 - **No rate limiting:** a signed-in user can create many tools or requests.
 - **No CSP or other security headers** are set by the Next.js app.
 - **Admin actions are not logged**, except `trustedBy` and `trustedAt` on the user, and `removedBy`, `removedAt` and `removalReason` on the tool.
-- **n8n workflow editors can read every container variable** (see Secrets).
 - **The tunnel URL is public.** Anyone who learns it can reach the webhook path, but requests without a valid signature get 401.
 - **The duplicate check in n8n keeps a limited history** (n8n's default for the Remove Duplicates node). A redelivery long after the original could get past it.
 - **Error alerts include the start of the error message**, which could contain an email address, for example an SMTP "recipient rejected" error.

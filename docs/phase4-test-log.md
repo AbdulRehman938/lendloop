@@ -1,32 +1,32 @@
-Phase 5a is done, along with the connection message and the shorter wait. Lint, typecheck and build pass, and so do all 72 tests (8 new). Nothing is committed.
+# Phase 4 test log
 
-## Correction: Secure DNS isn't the cause
-**Turn "Use secure DNS" back on if you switched it off.** I retested by alternating the settings, and Chrome both failed and connected with Secure DNS on and off. What I can say is that Chrome's connection to Convex gets reset in bursts on your network, while Node connected every time. I don't know the cause. Trying a phone hotspot would show whether it's your network.
+Manual checks of the integration (Convex → tunnel → Caddy → n8n → Mailpit) on the developer's machine. The automated tests are listed in the README.
 
-## Connection changes
-- **Message:** after 5 seconds without a connection, every page shows "Can't reach the server. Retrying…", and it goes away on reconnect. I saw it appear in Chrome during a failure, and stay hidden on a normal load.
-- **Shorter wait:** signed-in pages now use the profile `ensureUser` returns instead of also waiting for `me`. I haven't tested this signed in, so please sign in once to check.
+## Tunnel: ngrok (19 Dec 2026)
 
-## Phase 5a
-- **n8n:** pinned to 3.5.8, the version you're already running.
-- **Seed data:** 3 users, 8 tools and 5 loans. I tested it only in the test suite, not on your Convex deployment.
-- **CI:** I added one step you didn't list, `npx next typegen`. Without it, `tsc` fails on a fresh checkout because Next.js's route types aren't committed. I ran the CI commands in a clean Linux container, but the workflow hasn't run on GitHub yet.
+Setup: `COMPOSE_PROFILES=ngrok` with a free static domain. `N8N_NOTIFY_WEBHOOK_URL` was set to the ngrok domain plus `/webhook/lendloop-notify`.
 
-## Before you seed
-- **The overdue loan can still trigger an email.** Seeding creates no outbox events, but your n8n overdue workflow will find that loan and email `carol@example.test`. With Mailpit that makes a handy demo; with real SMTP it would bounce.
-- **`seed:clear` also deletes requests real users made on seeded tools.** Otherwise they would point to tools that no longer exist.
+| Test | Result | Notes |
+|---|---|---|
+| Unsigned POST to `<ngrok-url>/webhook/lendloop-notify` | **Pass** | 401, answered via Caddy. No ngrok browser warning page |
+| `<ngrok-url>/rest/settings` | **Pass** | 404 from Caddy |
+| ngrok inspector port 4040 | **Pass** | Not published on the host |
+| `web/scripts/send-test-event.mjs` through ngrok | **Pass** | 200 / 200 / 401, and exactly one email in Mailpit |
+| Real loan request | **Pass** | Email delivered. Admin → Notifications showed Sent 6 / Failed 0 |
+| Delivery check (2xx **and** `{"ok": true}`) | **Pass** | Worked on a real delivery: the event was marked sent |
+| Reconnect after a network drop | **Pass** | Wi-Fi off for about 30 s. ngrok logged `failed to reconnect session … no such host` while offline; afterwards the same URL answered 401 via Caddy |
+| Retry failed | **Pass** | A `sent` outbox row was edited to `failed` with `attempts` 5, and Admin showed Failed 1. After **Retry failed** the row went back to `sent`, Admin showed Sent 6 / Failed 0, and no second email arrived: n8n dropped the repeated eventId |
+| Quick tunnel from a fresh IP | **Not tested** | |
 
-Run `npx convex dev` first so the new functions are deployed, then `npm run seed`.
+### Workflow exports (19 Dec 2026)
 
-## Files
-**New**
-- `.github/workflows/ci.yml`
-- `web/.env.example`
-- `web/convex/`: `seed.ts`, `seed.test.ts`
-- `web/src/`: `components/ConnectionNotice.tsx`, `lib/watchConnection.ts`, `lib/watchConnection.test.ts`
+The three workflows were re-exported after:
+- re-selecting `Mailpit SMTP` in every Send Email node;
+- turning off "Append n8n Attribution";
+- renaming the n8n user to "LendLoop Owner", and stripping the owner email from `shared[].project.name`.
 
-**Changed**
-- `infra/docker-compose.yml`
-- `web/package.json`
-- `web/convex/_generated/api.d.ts`
-- `web/src/`: `app/layout.tsx`, `components/ViewerProvider.tsx`
+Checked in the files:
+- all three reference `Mailpit SMTP`;
+- each Send Email node has `appendAttribution: false`;
+- there is no pinned data;
+- the only email address left is `lendloop@localhost.test`.
