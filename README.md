@@ -8,6 +8,18 @@ LendLoop is a neighborhood tool-lending app. Neighbors list tools they own, othe
 | Signed-in user | Browse tools with owner name, condition and description. List, edit and remove their own tools. Request a tool for up to 30 days, and cancel their own pending request. As lender: approve, decline and mark returned. See their listings, their requests and incoming requests, with overdue loans flagged |
 | Admin | Everything above, plus: see all listings, all loans (with the latest overdue reminder result for each) and all users. Remove any listing (with a reason). Grant or revoke the "Trusted lender" badge. See notification delivery counts and retry failed notifications |
 
+## Where to look (5-minute tour)
+
+| File | What it shows |
+|---|---|
+| [web/convex/lib/access.ts](web/convex/lib/access.ts) | The access wrappers every public function uses, and the loan state machine |
+| [web/convex/http.ts](web/convex/http.ts), [web/convex/lib/hmac.ts](web/convex/lib/hmac.ts) | The signed endpoints n8n calls, and the HMAC signing and verification |
+| [web/convex/outbox.ts](web/convex/outbox.ts) | Reliable delivery to n8n: retries with backoff, cron safety net, admin retry |
+| [web/convex/reminders.ts](web/convex/reminders.ts) | The idempotent reminder write-back (one row per loan and day) |
+| `web/convex/**/*.test.ts`, `web/src/lib/*.test.ts` | The 75 automated tests |
+| [n8n/workflows/](n8n/workflows) | The three workflows: Notify, Overdue reminders, Error handler |
+| [docs/security.md](docs/security.md) | Access matrix, signing scheme, secrets, network exposure, data minimisation |
+
 ## Tech stack and repository layout
 
 | Part | Technology |
@@ -32,7 +44,7 @@ Commands are run from the folder named in each step. Where Windows PowerShell di
 
 1. **Prerequisites:** Node.js 24, Docker Desktop, a Clerk account and a Convex account (both have free tiers).
 
-2. **Clerk.** Create an application, then:
+2. **Clerk.** Create an application, then (menu names may differ slightly):
    - Under **Integrations**, turn on **Convex**. Copy the **Frontend API URL** (`https://<your-app>.clerk.accounts.dev`). This is `CLERK_JWT_ISSUER_DOMAIN`.
    - Under **Sessions → Customize session token**, add these claims. Convex creates each user from them, and sign-in fails with `EMAIL_CLAIM_MISSING` without them.
      ```json
@@ -104,7 +116,9 @@ rate-limited (HTTP 429, or new hostnames that never resolve); if that happens, s
 (Admin → Notifications shows them as pending) and are sent once a tunnel is configured.
 You can still check the n8n side with
 `node web/scripts/send-test-event.mjs http://localhost:5678/webhook/lendloop-notify`
-(set `CONVEX_TO_N8N_SECRET` first, as in the "Signature and duplicate check" under Manual checks).
+(set `CONVEX_TO_N8N_SECRET` first, as in manual check 3).
+
+**Tunnel status:** the quick tunnel was tested on 14–15 Dec 2026 and can be rate-limited on some connections. The ngrok option was tested on 19 Dec 2026, including reconnecting after a network drop.
 
 **Check the security setup** (any option): an unsigned POST to `<url>/webhook/lendloop-notify`
 returns **401**, and `<url>/rest/settings` returns **404**.
@@ -117,7 +131,7 @@ returns **401**, and `<url>/rest/settings` returns **404**.
       docker compose exec n8n n8n import:workflow --separate --input=/workflows
       ```
    4. Open each workflow and re-select `Mailpit SMTP` in its Send Email node: **Send alert** (Error handler), **Send notification** (Notify) and **Send reminder** (Overdue reminders).
-   5. Publish **LendLoop – Error handler** first, then **LendLoop – Notify** and **LendLoop – Overdue reminders**. The other two use the Error handler by its ID, which the import keeps.
+   5. Publish **LendLoop – Error handler** first, then **LendLoop – Notify** and **LendLoop – Overdue reminders**. With n8n 3.5.8 we observed that the Error handler must be published before other workflows can use it. The other two refer to it by the workflow ID stored in the exported files.
 
 9. **Demo data and the app** (`web/`):
    ```bash
@@ -178,23 +192,31 @@ Emails appear in Mailpit at http://localhost:8025.
 
 ### Manual checks
 
-Results come from [docs/phase4-test-log.md](docs/phase4-test-log.md) (19 Dec 2026, ngrok profile). "Not recorded" means the log has no result for that check.
+Full details are in [docs/phase4-test-log.md](docs/phase4-test-log.md): n8n 3.5.8, Mailpit, Caddy and a Convex dev deployment, 14–19 Dec 2026. Rows 1–6 used the Cloudflare quick tunnel, rows 7–15 the ngrok profile.
 
-| Test | Steps | Expected | Result |
-|---|---|---|---|
-| Webhook rejects unsigned calls | `curl -i -X POST https://<tunnel>/webhook/lendloop-notify` | 401 from n8n via Caddy; no ngrok warning page | Pass |
-| n8n editor and API hidden | `curl -i https://<tunnel>/rest/settings` | 404 from Caddy | Pass |
-| ngrok inspector not exposed | `docker compose ps` in `infra/` | Port 4040 not published | Pass |
-| Signature and duplicate check | From `web/`: `CONVEX_TO_N8N_SECRET=<secret> node scripts/send-test-event.mjs https://<tunnel>/webhook/lendloop-notify`<br>PowerShell: `$env:CONVEX_TO_N8N_SECRET="<secret>"; node scripts/send-test-event.mjs https://<tunnel>/webhook/lendloop-notify` | Prints `first 200`, `duplicate 200`, `bad signature 401`; exactly one new email in Mailpit | Pass |
-| Real notification | Sign in with a second account and request a tool listed by the first | Lender gets "New request for your …"; **Admin → Notifications** counts it as sent | Pass (Sent 6 / Failed 0) |
-| Delivery needs `{"ok": true}` | Same as above | The outbox row becomes `sent` only after n8n's Accept reply | Pass |
-| Reconnect after a network drop (ngrok) | Turn Wi-Fi off for about 30 s, then on | Same URL answers 401 via Caddy again | Pass |
-| Retry failed | In the Convex dashboard, edit a `sent` outbox row to `state: failed`, `attempts: 5`. Click **Admin → Notifications → Retry failed** | Admin shows Failed 1 before; after, the row is `sent` again and no second email arrives, because n8n drops the repeated eventId | Pass |
-| Quick tunnel from a fresh IP | `COMPOSE_PROFILES=quicktunnel`, then the checks above | Same results | Not tested |
-| Overdue reminder | Run `npm run seed`. In n8n, open **LendLoop – Overdue reminders** and click **Execute workflow** | One reminder to `carol@example.test` (mower, 3 days overdue). The loan gets `lastReminderDate` = today and `lastReminderStatus` = `sent`; **Admin → Loans → Reminder** shows "sent <date>" | Not recorded |
-| Overdue reminder, second run | Execute it again the same day | No new email | Not recorded |
+| # | Test | Steps | Expected | Result |
+|---|---|---|---|---|
+| A | Signed-out visitor | Open `/app` while signed out | Redirected to sign-in | Passed (19 Dec 2026). Automated: `access.test.ts` › signed-out visitors can't call any userQuery function |
+| B | Overlapping dates | Request dates that overlap an approved loan | Friendly error: "This tool is already booked for some of those dates." | Passed (19 Dec 2026). Automated: `access.test.ts` › rejects dates that overlap an approved loan, even by one day |
+| C | Non-admin opens Admin | Open `/app/admin` as a user who isn't an admin | "You don't have access", with no `FORBIDDEN` errors in the logs, because the page sends no admin queries | Passed (19 Dec 2026). Automated: `access.test.ts` › a non-admin can't remove someone else's tool, list all loans or set Trusted |
+| 1 | Queued events after an outage | With the tunnel down, events retry (2 reached `attempts: 4`); then fix the tunnel and deliver them | Both delivered, nothing lost | Passed: both `sent`, both emails arrived |
+| 2 | Full loan flow | User A requests B's tool; B approves it, then marks it returned | Lender gets "New request"; borrower gets "Request approved", then "Loan closed" | Passed: all 3 emails within about a minute |
+| 3 | Signature and duplicates | From `web/`: `CONVEX_TO_N8N_SECRET=<secret> node scripts/send-test-event.mjs <webhookUrl>`<br>PowerShell: `$env:CONVEX_TO_N8N_SECRET="<secret>"; node scripts/send-test-event.mjs <webhookUrl>` | 200, 200, 401, and exactly one email | Passed |
+| 4 | Overdue reminder | Set an approved loan's `endDate` in the past; run **LendLoop – Overdue reminders** twice | Run 1: one email and one `reminders` row. Run 2: no email, no new row | Passed: run 1 `{"created": true}`, `sent`, `attempts: 1`; run 2 found nothing |
+| 5a | Mail server down, then back | `docker compose stop mailpit`, run the workflow; `docker compose start mailpit`, run it again | First run records `failed`; the next run sends and updates the same row | Passed: `failed` with `attempts: 1`, then `{"created": false}` and the same row `sent` with `attempts: 2` |
+| 5b | Error workflow alert | Point the fetch URL at `/n8n/overdue-wrong` and let the schedule run it | Admin alert with no personal data | Passed: "Workflow failed: LendLoop – Overdue reminders", node `Fetch overdue loans`, no loan data or addresses |
+| 6 | Scheduled run | Leave the workflow published overnight | The 09:00 UTC run reminds the seeded overdue loan | Passed: **Admin → Loans → Reminder** shows "sent 2026-12-15" |
+| 7 | ngrok starts | `COMPOSE_PROFILES=ngrok`, `docker compose up -d` | Tunnel starts on the static domain; port 4040 not published | Passed |
+| 8 | Unsigned POST through ngrok | `curl -i -X POST https://<domain>/webhook/lendloop-notify` | 401 from Caddy, no ngrok warning page | Passed: 401, `Via: 1.1 Caddy` |
+| 9 | Editor and API not public | `curl -i https://<domain>/rest/settings` | 404 | Passed: 404, `Server: Caddy` |
+| 10 | Signature and duplicates through ngrok | Row 3 with the ngrok URL | 200 / 200 / 401 and one email | Passed |
+| 11 | Real request through ngrok | Request a tool | Lender email arrives; the event is marked sent only after n8n replies `{"ok": true}` | Passed: Pending 0 / Sent 6 / Failed 0 |
+| 12 | Reconnect after a network drop | Wi-Fi off for about 30 s, then on | The same URL works again | Passed: unsigned POST answered 401 |
+| 13 | Retry failed | Edit a `sent` outbox row to `state: failed`, `attempts: 5`; click **Admin → Notifications → Retry failed** | The row becomes `sent` with no second email, because n8n drops the repeated eventId | Passed: Sent 5 / Failed 1 → Sent 6 / Failed 0, no new email |
+| 14 | Encryption key not in the environment | `docker compose exec n8n printenv N8N_ENCRYPTION_KEY` | Empty; the SMTP credential still works | Passed: empty, "Connection tested successfully", emails delivered |
+| 15 | Clean workflow exports | Inspect the three JSON files | No pinned data, names or emails; `Mailpit SMTP` everywhere; attribution off | Passed |
 
-**To re-test the overdue reminder on the same day,** in the Convex dashboard delete that day's `reminders` row for the loan, **and** clear `lastReminderDate` and `lastReminderStatus` on the loan. If you only clear the loan fields, the email goes out again but the write-back finds the existing `sent` row and stops (`{ created: false }`), so the loan's fields stay empty.
+**To re-test the overdue reminder on the same day,** delete that day's `reminders` row **and** clear `lastReminderDate` and `lastReminderStatus` on the loan, in the Convex dashboard.
 
 ## Documentation
 
@@ -207,5 +229,9 @@ Results come from [docs/phase4-test-log.md](docs/phase4-test-log.md) (19 Dec 202
 - **Quick tunnels are temporary and can be rate-limited.** The URL changes whenever `cloudflared` restarts, so `N8N_NOTIFY_WEBHOOK_URL` must be set again. In testing, a network drop killed the tunnel twice (the logs then show `Tunnel not found`), and repeated restarts led to HTTP 429 errors and hostnames that never resolved. Use the `ngrok` profile for a stable URL.
 - **"Today" is the UTC date**, for the request date rules, "overdue" and the reminder job (09:00 UTC). Near midnight this can differ from the user's local date.
 - **Every list is capped at 200 rows** (`LIST_LIMIT`). There is no pagination yet, and the admin notification counts show "200+".
-- **Manual runs don't trigger the error workflow.** n8n runs its error workflow only for production runs (published workflows on their schedule or webhook). Clicking **Execute workflow** shows errors in the editor instead.
+- **Manual runs don't trigger the error workflow** (observed with n8n 3.5.8). Use a scheduled or webhook-triggered run to test alerts; clicking **Execute workflow** shows errors in the editor instead.
 - **Alerts use the same SMTP credential as notifications.** If the mail server is down, the alert about it can't be sent either. The failed runs still appear under n8n → Executions.
+
+## About this submission
+
+AI coding assistants were used during development. The architecture, security design, testing and verification are my own work.

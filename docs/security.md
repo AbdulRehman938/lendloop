@@ -90,7 +90,7 @@ A valid signature proves who sent a request, not that its content is right. Conv
 
 No secret is in the code or in the exported workflows. Only `*.example` files with placeholders are committed, and the root `.gitignore` blocks `.env` files, keys and n8n data.
 
-**`N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is a deliberate trade-off.** The Code nodes need the HMAC secrets, and n8n's credentials can't be read from a Code node, so the secrets come from `$env`. The cost is that anyone who can edit workflows can read the n8n container's variables. The ones that matter are the two HMAC secrets, `CONVEX_SITE_URL` and `ADMIN_ALERT_EMAIL`, all needed by the workflows; the rest are non-secret n8n settings. The encryption key is deliberately not among them: it isn't passed to the container, and n8n reads it from its data volume. The trade-off is limited by:
+**`N8N_BLOCK_ENV_ACCESS_IN_NODE=false` is a deliberate trade-off.** The Code nodes need the HMAC secrets to sign and verify requests, and they read them from `$env`. The cost is that anyone who can edit workflows can read the n8n container's variables. The ones that matter are the two HMAC secrets, `CONVEX_SITE_URL` and `ADMIN_ALERT_EMAIL`, all needed by the workflows; the rest are non-secret n8n settings. The encryption key is deliberately not among them: it isn't passed to the container, and n8n reads it from its data volume. The trade-off is limited by:
 - the editor being reachable only on `127.0.0.1`, and never through the tunnel;
 - Code nodes being allowed to load only the `crypto` module (`NODE_FUNCTION_ALLOW_BUILTIN=crypto`);
 - the SMTP login staying in an encrypted credential, not in the environment.
@@ -106,7 +106,7 @@ No secret is in the code or in the exported workflows. Only `*.example` files wi
 | cloudflared (`quicktunnel` profile) | No ports. It makes an outbound connection to Cloudflare | Provides the public HTTPS URL |
 | ngrok (`ngrok` profile) | No ports. Its inspector (4040), which shows full requests, is deliberately not published | Provides the public HTTPS URL |
 
-Caddy runs with its admin API off and answers 404 to every other path. Before the tunnel existed, I checked the Caddyfile against a stand-in for n8n. `/`, `/rest/login`, `/home/workflows`, `/api/v1/workflows` and `/webhook` answered 404, and so did `..`, `%2e%2e`, `..%2f` and `//` variants of webhook paths. Only `/webhook/…` and `/webhook-test/…` were forwarded. Caddy matches paths without regard to case, so `/WEBHOOK/x` is forwarded too; it still reaches only n8n's webhook handler. The live checks through ngrok (401 for an unsigned webhook call, 404 for `/rest/settings`) are recorded in [phase4-test-log.md](phase4-test-log.md).
+Caddy runs with its admin API off and answers 404 to every other path. Before the tunnel existed, the Caddyfile was checked against a stand-in for n8n. `/`, `/rest/login`, `/home/workflows`, `/api/v1/workflows` and `/webhook` answered 404, and so did `..`, `%2e%2e`, `..%2f` and `//` variants of webhook paths. Only `/webhook/…` and `/webhook-test/…` were forwarded. Caddy matches paths without regard to case, so `/WEBHOOK/x` is forwarded too; it still reaches only n8n's webhook handler. The live checks through ngrok (401 for an unsigned webhook call, 404 for `/rest/settings`) are recorded in [phase4-test-log.md](phase4-test-log.md).
 
 **ngrok adds an `Ngrok-Agent-Ips` response header** that shows the developer's public IP address. Caddy can't remove it, because ngrok adds it after the response leaves Caddy. This is acceptable for development; production uses a named tunnel or a real host instead.
 
@@ -156,6 +156,5 @@ Only one tunnel runs at a time, chosen by `COMPOSE_PROFILES`, and both point at 
 - **No CSP or other security headers** are set by the Next.js app.
 - **Admin actions are not logged**, except `trustedBy` and `trustedAt` on the user, and `removedBy`, `removedAt` and `removalReason` on the tool.
 - **The tunnel URL is public.** Anyone who learns it can reach the webhook path, but requests without a valid signature get 401.
-- **The duplicate check in n8n keeps a limited history** (n8n's default for the Remove Duplicates node). A redelivery long after the original could get past it.
 - **Error alerts include the start of the error message**, which could contain an email address, for example an SMTP "recipient rejected" error.
-- **Development Clerk keys:** Clerk's development instances have usage limits and aren't meant for production.
+- **Development Clerk keys:** Clerk warns in the browser console that development instances have strict usage limits and aren't meant for production.

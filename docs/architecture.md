@@ -91,7 +91,7 @@ sequenceDiagram
   end
 ```
 
-**Trade-off: n8n replies before it sends the email.** The Notify workflow answers `{"ok": true}` as soon as the signature is valid, so Convex marks the event sent and never resends it. If the email then fails, n8n retries the Send Email node (3 tries, 5 s apart) and then runs the Error handler, which alerts the admin. The reply stays fast and independent of the mail server, but a lost email is only reported, not redelivered. Writing each email's delivery status back to Convex would close this gap (see [production.md](production.md)).
+**Trade-off: n8n replies before it sends the email.** The Notify workflow answers `{"ok": true}` as soon as the signature is valid, so Convex marks the event sent and never resends it. If the email then fails, n8n retries the Send Email node (3 tries, 5 s apart, as configured and observed with n8n 3.5.8) and then runs the Error handler, which alerts the admin. The reply stays fast and independent of the mail server, but a lost email is only reported, not redelivered. Writing each email's delivery status back to Convex would close this gap (see [production.md](production.md)).
 
 | Event | Recipient |
 |---|---|
