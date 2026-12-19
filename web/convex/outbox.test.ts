@@ -24,7 +24,9 @@ afterEach(() => {
   fetchMock.mockReset();
 });
 
-const respondWith = (status: number) => fetchMock.mockImplementation(async () => new Response(null, { status }));
+/** By default n8n answers like its Accept node: {"ok": true}. */
+const respondWith = (status: number, body = '{"ok": true}', contentType = "application/json") =>
+  fetchMock.mockImplementation(async () => new Response(body, { status, headers: { "Content-Type": contentType } }));
 
 /** Bo has asked to borrow Lena's drill, so one "loan.created" event is queued but not delivered yet. */
 async function withEvent() {
@@ -57,6 +59,21 @@ test("a 2xx response marks the event sent", async () => {
   await runAll();
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(await rows()).toMatchObject([{ state: "sent", attempts: 0 }]);
+});
+
+test.each([
+  ["an HTML page", "<!DOCTYPE html><html><body>You are about to visit…</body></html>", "text/html"],
+  ["JSON without ok", '{"message": "Workflow was started"}', "application/json"],
+  ["JSON with ok other than true", '{"ok": "true"}', "application/json"],
+])("a 200 with %s is a failed attempt, retried later", async (_, body, contentType) => {
+  respondWith(200, body, contentType);
+  const { rows, advance, deliverNow } = await withEvent();
+  await deliverNow();
+  expect(await rows()).toMatchObject([{ state: "pending", attempts: 1, lastError: "unexpected response from n8n" }]);
+
+  respondWith(200);
+  await advance(30 * SECOND);
+  expect(await rows()).toMatchObject([{ state: "sent" }]);
 });
 
 test("a 500 counts an attempt and schedules a retry 30 seconds later", async () => {
@@ -99,6 +116,7 @@ test("the request is signed over the exact body and carries the event id", async
   expect(url).toBe(URL);
   expect(headers.get("Content-Type")).toBe("application/json");
   expect(headers.get("X-LendLoop-Event-Id")).toBe(eventId);
+  expect(headers.get("ngrok-skip-browser-warning")).toBe("1");
   const signature = headers.get("X-LendLoop-Signature");
   expect(await verifySignature(SECRET, signature, rawBody)).toBe(true);
   expect(await verifySignature("another-secret", signature, rawBody)).toBe(false);

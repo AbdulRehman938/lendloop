@@ -1,6 +1,6 @@
 # LendLoop automation stack. Setup: copy .env.example to .env, fill it in, then `docker compose up -d`.
 #
-#   Convex -> cloudflared (public URL) -> caddy (webhook paths only) -> n8n -> mailpit (fake inbox)
+#   Convex -> cloudflared or ngrok (public URL) -> caddy (webhook paths only) -> n8n -> mailpit (fake inbox)
 #   n8n    -> Convex HTTP actions (signed, outbound)
 #
 # A `:?` after a variable stops `docker compose up` when the value is missing.
@@ -63,14 +63,29 @@ services:
     depends_on:
       - n8n
 
-  # Temporary public HTTPS URL that opens no ports. It points at caddy, never straight at n8n.
-  # Find the URL with `docker compose logs cloudflared`. It changes whenever this container restarts.
+  # --- Public entry for Convex -> n8n webhooks. Pick ONE via COMPOSE_PROFILES in infra/.env ---
+  # Both point at Caddy, which forwards only /webhook/* to n8n (everything else 404).
+
+  # Option 1: Cloudflare quick tunnel. No account needed, but the URL is random,
+  # changes on every restart, and dies after a network drop.
   cloudflared:
     image: cloudflare/cloudflared:latest
-    restart: unless-stopped
+    profiles: ["quicktunnel"]
     command: tunnel --no-autoupdate --url http://caddy:8080
-    depends_on:
-      - caddy
+    depends_on: [caddy]
+    restart: unless-stopped
+
+  # Option 2: ngrok with a free static domain. Needs a free ngrok account, but the URL
+  # is stable and the agent reconnects to the same URL after drops.
+  # The ngrok inspector (port 4040) is deliberately NOT published.
+  ngrok:
+    image: ngrok/ngrok:3
+    profiles: ["ngrok"]
+    command: http caddy:8080 --url=${NGROK_DOMAIN:-} --log=stdout
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    depends_on: [caddy]
+    restart: unless-stopped
 
 volumes:
   n8n_data:

@@ -56,7 +56,7 @@ export const deliver = internalAction({
 });
 
 /**
- * Returns null on a 2xx response, otherwise a short error that is safe to store.
+ * Returns null only when n8n accepted the event, otherwise a short error that is safe to store.
  * Raw errors and response bodies are left out: they can contain the webhook URL or personal data.
  */
 async function post(url: string, secret: string, payload: EventPayload): Promise<string | null> {
@@ -71,15 +71,31 @@ async function post(url: string, secret: string, payload: EventPayload): Promise
         "Content-Type": "application/json",
         "X-LendLoop-Signature": signature,
         "X-LendLoop-Event-Id": payload.eventId,
+        // Skips ngrok's browser warning page, which would otherwise answer instead of n8n.
+        "ngrok-skip-browser-warning": "1",
       },
       body: rawBody,
       signal: controller.signal,
     });
-    return response.ok ? null : `n8n answered HTTP ${response.status}`;
+    if (!response.ok) return `n8n answered HTTP ${response.status}`;
+    return (await isAccepted(response)) ? null : "unexpected response from n8n";
   } catch {
     return controller.signal.aborted ? `No answer within ${TIMEOUT_MS / SECOND} seconds` : "Could not reach n8n";
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * True only for n8n's Accept reply, {"ok": true}. A tunnel's warning or error page can also answer 200,
+ * and counting that as delivered would lose the event.
+ */
+async function isAccepted(response: Response): Promise<boolean> {
+  try {
+    const body: unknown = await response.json();
+    return typeof body === "object" && body !== null && "ok" in body && body.ok === true;
+  } catch {
+    return false; // not JSON, e.g. an HTML page
   }
 }
 
